@@ -1,6 +1,10 @@
 import os
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
+import signal
+import sys
+import time
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
 tasks = [
     {"id": 1, "title": "Learn Git", "completed": False},
@@ -10,37 +14,81 @@ tasks = [
 
 greeting = os.environ.get("GREETING", "Hello")
 
+# BLANK 1
+REQUESTS = Counter(
+    "http_requests_total",
+    "Requests served, by method, route and status code.",
+    ["method", "route", "code"]
+)
+
+# BLANK 2
+DURATION = Histogram(
+    "http_request_duration_seconds",
+    "Time to answer a request, in seconds.",
+    ["method", "route"]
+)
+
+# BLANK 3
+ROUTES = {"/", "/healthz", "/tasks", "/metrics"}
+
+
 class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
+        start = time.perf_counter()
+
         if self.path == "/":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.end_headers()
-            self.wfile.write(f"{greeting} - Task Management API".encode())
+            code, body, ctype = 200, f"{greeting} - Task Management API".encode(), "text/plain"
 
         elif self.path == "/healthz":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.end_headers()
-            self.wfile.write(b"OK")
+            code, body, ctype = 200, b"OK", "text/plain"
 
         elif self.path == "/tasks":
-            body = json.dumps(tasks).encode()
+            code, body, ctype = 200, json.dumps(tasks).encode(), "application/json"
 
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+        elif self.path == "/metrics":
+            code, body, ctype = 200, generate_latest(), CONTENT_TYPE_LATEST
 
         else:
-            self.send_response(404)
-            self.end_headers()
+            code, body, ctype = 404, b"not found", "text/plain"
+
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+        seconds = time.perf_counter() - start
+        route = self.path if self.path in ROUTES else "unmatched"
+
+        REQUESTS.labels("GET", route, str(code)).inc()
+        DURATION.labels("GET", route).observe(seconds)
+
+        print(json.dumps({
+            "level": "info",
+            "msg": "request",
+            "method": "GET",
+            "route": route,
+            "status": code,
+            "duration_s": round(seconds, 4)
+        }), flush=True)
+
+    def log_message(self, *a):
+        pass
+
+
+def make_server(port):
+    return HTTPServer(("0.0.0.0", port), Handler)
 
 
 if __name__ == "__main__":
-    port = int(os.environ.get("PORT", "8080"))
-    server = HTTPServer(("0.0.0.0", port), Handler)
-    print(f"Server running on port {port}")
+    signal.signal(signal.SIGTERM, lambda signum, frame: sys.exit(0))
+    server = make_server(int(os.environ.get("PORT", "8080")))
+    host, port = server.server_address[:2]
+
+    print(json.dumps({
+        "level": "info",
+        "msg": f"Task Management API listening on {host}:{port}"
+    }), flush=True)
+
     server.serve_forever()
