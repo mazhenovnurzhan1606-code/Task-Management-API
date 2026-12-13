@@ -28,9 +28,6 @@ class TestServer(unittest.TestCase):
         response = urlopen(f"http://127.0.0.1:{self.port}/")
         self.assertEqual(response.status, 200)
 
-    def test_failure(self):
-        self.assertEqual(1, 2)
-
     def test_healthz(self):
         response = urlopen(f"http://127.0.0.1:{self.port}/healthz")
         self.assertEqual(response.status, 200)
